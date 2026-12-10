@@ -25,10 +25,12 @@ import numpy as np
 import pandas as pd
 from ultralytics import YOLO
 
+from metrics import weights_for
+
 EXPERIMENTS = ["baseline", "strongaug", "finetune"]
 DATASETS = {
     "Kvasir (same hospital)": "data/kvasir.yaml",
-    "CVC-ClinicDB (new hospital)": "data/cvc_test.yaml",
+    "CVC-ClinicDB (new hospital)": "data/cvc_test.yaml",  # test = sequences 9-29
 }
 OUT = Path("results")
 
@@ -36,9 +38,9 @@ OUT = Path("results")
 def evaluate_all():
     rows = []
     for exp in EXPERIMENTS:
-        weights = Path(f"runs/{exp}/weights/best.pt")
-        if not weights.exists():
-            print(f"skipping {exp}: no weights at {weights}")
+        weights = weights_for(exp)
+        if weights is None:
+            print(f"skipping {exp}: no trained weights")
             continue
         model = YOLO(str(weights))
         for ds_name, yaml in DATASETS.items():
@@ -82,8 +84,8 @@ def plot(df: pd.DataFrame):
 
 def example_grid(exp: str, n: int = 8, seed: int = 0):
     """Draw doctor boxes (green) vs model boxes (red) on random CVC test frames."""
-    weights = Path(f"runs/{exp}/weights/best.pt")
-    if not weights.exists():
+    weights = weights_for(exp)
+    if weights is None:
         return
     model = YOLO(str(weights))
     img_dir = Path("data/yolo/cvc/images/test")

@@ -10,10 +10,14 @@ white blob in the mask we draw the tightest box around it.
 
 Output layout:
     data/yolo/kvasir/images/{train,val,test}   + matching labels/
-    data/yolo/cvc/images/{finetune,test}       + matching labels/
+    data/yolo/cvc/images/{finetune,val,test}   + matching labels/
     data/kvasir.yaml      -> train/val/test all from Kvasir (hospital A)
-    data/cvc_test.yaml    -> CVC-ClinicDB test frames (hospital B, never trained on)
-    data/finetune.yaml    -> Kvasir train + a small slice of CVC (domain-shift fix)
+    data/cvc_test.yaml    -> CVC-ClinicDB val + test frames (hospital B)
+
+CVC-ClinicDB is split by VIDEO SEQUENCE so no polyp appears in two splits:
+    sequences 1-5   (103 frames) -> finetune   (only used by the fine-tuning runs)
+    sequences 6-8   ( 74 frames) -> val        (picks the best fine-tuned checkpoint)
+    sequences 9-29  (435 frames) -> test       (never used for training or selection)
 
 Usage:
     python prepare_data.py --kvasir raw/Kvasir-SEG --cvc raw/CVC-ClinicDB
@@ -21,15 +25,18 @@ Usage:
 
 import argparse
 import random
-import re
 import shutil
 from pathlib import Path
 
 import cv2
 import numpy as np
 
+from metrics import frame_number, sequence_of
+
 IMG_EXTS = {".jpg", ".jpeg", ".png", ".tif", ".tiff", ".bmp"}
 MIN_BLOB_FRACTION = 0.001  # ignore mask specks smaller than 0.1% of the image
+FINETUNE_SEQS = 5           # CVC sequences 1-5 for fine-tuning
+VAL_SEQS = 3                # CVC sequences 6-8 for picking the fine-tuned checkpoint
 
 
 # ---------------------------------------------------------------- helpers
@@ -96,11 +103,6 @@ def pair_up(img_dir: Path, mask_dir: Path):
     return [(imgs[k], masks[k]) for k in common]
 
 
-def frame_number(path: Path):
-    m = re.search(r"\d+", path.stem)
-    return int(m.group()) if m else 0
-
-
 # ---------------------------------------------------------------- datasets
 def prepare_kvasir(kvasir_root: Path, out_root: Path, seed: int):
     print("Kvasir-SEG (hospital A, used for training)")
@@ -118,22 +120,30 @@ def prepare_kvasir(kvasir_root: Path, out_root: Path, seed: int):
         print(f"  {split:6s}: {len(items):4d} images, {boxes:4d} polyp boxes")
 
 
-def prepare_cvc(cvc_root: Path, out_root: Path, finetune_fraction: float):
+def prepare_cvc(cvc_root: Path, out_root: Path):
     print("CVC-ClinicDB (hospital B, the 'new hospital' test)")
     pairs = pair_up(
         find_dir(cvc_root, ["original", "images"]),
         find_dir(cvc_root, ["ground truth", "groundtruth", "masks"]),
     )
-    # CVC frames come from 29 colonoscopy VIDEOS, numbered in order. Neighbouring
-    # frames are near-duplicates, so a random split would leak test images into
-    # training. Instead we take one contiguous block of frames for fine-tuning
-    # and keep the rest as a clean test set.
-    pairs.sort(key=lambda p: frame_number(p[0]))
-    n_ft = int(finetune_fraction * len(pairs))
-    splits = {"finetune": pairs[:n_ft], "test": pairs[n_ft:]}
+    # Split by video sequence: neighbouring frames of one video are near-duplicates,
+    # so a polyp must never appear in two different splits.
+    def split_of(seq):
+        if seq <= FINETUNE_SEQS:
+            return "finetune"
+        if seq <= FINETUNE_SEQS + VAL_SEQS:
+            return "val"
+        return "test"
+
+    splits = {"finetune": [], "val": [], "test": []}
+    for img, mask in pairs:
+        seq = sequence_of(frame_number(img))
+        splits[split_of(seq)].append((img, mask))
     for split, items in splits.items():
+        seqs = sorted({sequence_of(frame_number(i)) for i, _ in items})
         boxes = sum(write_sample(i, m, out_root, split, "cvc") for i, m in items)
-        print(f"  {split:8s}: {len(items):4d} images, {boxes:4d} polyp boxes")
+        print(f"  {split:8s}: {len(items):4d} images, {boxes:4d} polyp boxes, "
+              f"sequences {seqs[0]}-{seqs[-1]}")
 
 
 def write_yamls(data_dir: Path):
@@ -143,14 +153,9 @@ def write_yamls(data_dir: Path):
         f"path: {yolo / 'kvasir'}\ntrain: images/train\nval: images/val\ntest: images/test\n{names}"
     )
     (data_dir / "cvc_test.yaml").write_text(
-        f"path: {yolo / 'cvc'}\ntrain: images/finetune\nval: images/test\ntest: images/test\n{names}"
+        f"path: {yolo / 'cvc'}\ntrain: images/finetune\nval: images/val\ntest: images/test\n{names}"
     )
-    (data_dir / "finetune.yaml").write_text(
-        f"path: {yolo}\n"
-        f"train:\n  - kvasir/images/train\n  - cvc/images/finetune\n"
-        f"val: kvasir/images/val\ntest: kvasir/images/test\n{names}"
-    )
-    print(f"Wrote kvasir.yaml, cvc_test.yaml, finetune.yaml to {data_dir}/")
+    print(f"Wrote kvasir.yaml and cvc_test.yaml to {data_dir}/")
 
 
 def main():
@@ -158,8 +163,6 @@ def main():
     ap.add_argument("--kvasir", required=True, type=Path, help="unzipped Kvasir-SEG folder")
     ap.add_argument("--cvc", required=True, type=Path, help="unzipped CVC-ClinicDB folder")
     ap.add_argument("--out", default=Path("data"), type=Path)
-    ap.add_argument("--finetune-fraction", default=0.2, type=float,
-                    help="share of CVC frames given to the fine-tuning experiment")
     ap.add_argument("--seed", default=42, type=int)
     args = ap.parse_args()
 
@@ -168,7 +171,7 @@ def main():
         shutil.rmtree(yolo_root)  # start clean so reruns don't double up files
 
     prepare_kvasir(args.kvasir, yolo_root / "kvasir", args.seed)
-    prepare_cvc(args.cvc, yolo_root / "cvc", args.finetune_fraction)
+    prepare_cvc(args.cvc, yolo_root / "cvc")
     write_yamls(args.out)
     print("Done. Next: python train.py --exp baseline")
 

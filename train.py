@@ -1,78 +1,126 @@
 """
 train.py
 --------
-Three experiments, each one answers a question for your write-up:
-
-  baseline  : Train on Kvasir (hospital A) with default settings.
-              -> "How good is a standard detector?"
-  strongaug : Same data, but heavy colour/brightness/blur-style augmentation so the
-              model can't rely on one hospital's camera colours.
-              -> "Can augmentation alone survive the move to a new hospital?"
-  finetune  : Start from the baseline model and continue training with a SMALL
-              slice of CVC frames (hospital B) mixed in.
-              -> "How much new-hospital data does it take to recover?"
+  baseline  : Train on Kvasir (hospital A) only.
+  strongaug : Kvasir only, with heavy colour/brightness/rotation augmentation.
+  finetune  : Continue training the baseline on Kvasir + CVC fine-tuning sequences
+              (hospital B). The checkpoint is chosen by RECALL on separate CVC
+              validation sequences, because missing a polyp is the costly error.
 
 Usage:
-    python train.py --exp baseline
-    python train.py --exp strongaug
-    python train.py --exp finetune
-Weights end up in runs/<exp>/weights/best.pt
+    python train.py --exp baseline --epochs 50
+    python train.py --exp strongaug --epochs 50
+    python train.py --exp finetune                  # uses all 5 fine-tuning sequences
+    python train.py --exp finetune --ft-seqs 1      # data-efficiency runs: 1, 2, 3 sequences
+
+Weights: runs/<name>/weights/best.pt (fine-tuned runs also get best_recall.pt)
 """
 
 import argparse
+import shutil
 from pathlib import Path
 
+import pandas as pd
 from ultralytics import YOLO
+
+from metrics import CHOSEN_THRESHOLD, frame_number, frame_stats, predict_folder, sequence_of
 
 COMMON = dict(
     imgsz=640,
     batch=16,
-    patience=20,      # stop early if val mAP stops improving
-    project=str(Path("runs").resolve()),  # absolute path so weights land in runs/<exp>/
+    patience=20,      # stop early if validation score stops improving
+    project=str(Path("runs").resolve()),  # absolute path so weights land in runs/<name>/
     exist_ok=True,
     seed=42,
     plots=True,
 )
 
 STRONG_AUG = dict(
-    hsv_h=0.03,       # hue shift: different scopes render tissue slightly differently
-    hsv_s=0.8,        # saturation
-    hsv_v=0.6,        # brightness: lighting varies a lot between scopes
-    degrees=20,       # the scope can be at any rotation
-    flipud=0.5,       # no real "up" inside a colon
-    fliplr=0.5,
-    scale=0.5,
-    mixup=0.1,
+    hsv_h=0.03, hsv_s=0.8, hsv_v=0.6,  # colour and brightness: scopes and lighting differ
+    degrees=20, flipud=0.5, fliplr=0.5, scale=0.5, mixup=0.1,
 )
+
+YOLO_DIR = Path("data/yolo").resolve()
+MAX_FA_PER_FRAME = 0.5   # false-alarm budget when choosing the fine-tuned checkpoint
+
+
+def finetune_data_yaml(n_seqs):
+    """Training list = all Kvasir train images + CVC fine-tuning images from sequences 1..n_seqs."""
+    kvasir = sorted((YOLO_DIR / "kvasir/images/train").iterdir())
+    cvc = [p for p in sorted((YOLO_DIR / "cvc/images/finetune").iterdir())
+           if sequence_of(frame_number(p.name.split("_", 1)[1])) <= n_seqs]
+    if not cvc:
+        raise SystemExit("No CVC fine-tuning images found. Rerun prepare_data.py.")
+    lst = Path(f"data/finetune_seq{n_seqs}.txt").resolve()
+    lst.write_text("\n".join(str(p) for p in kvasir + cvc) + "\n")
+    yaml = Path(f"data/finetune_seq{n_seqs}.yaml")
+    yaml.write_text(f"train: {lst}\nval: {YOLO_DIR / 'cvc/images/val'}\nnames:\n  0: polyp\n")
+    print(f"Fine-tuning on {len(kvasir)} Kvasir + {len(cvc)} CVC images (sequences 1-{n_seqs})")
+    return yaml, len(cvc)
+
+
+def select_by_recall(run_dir: Path):
+    """Score every saved epoch on the CVC validation sequences and keep the one that
+    misses the fewest polyps at the screening threshold, among checkpoints with at most
+    MAX_FA_PER_FRAME false alarms per frame (ties: fewer false alarms). The cap stops it
+    from picking a half-trained checkpoint that flags everything."""
+    wdir = run_dir / "weights"
+    ckpts = sorted(wdir.glob("epoch*.pt"), key=lambda p: int(p.stem[5:])) + [wdir / "last.pt"]
+    val_imgs = sorted((YOLO_DIR / "cvc/images/val").iterdir())
+    rows = []
+    for ck in ckpts:
+        s = frame_stats(predict_folder(ck, val_imgs), CHOSEN_THRESHOLD)
+        rows.append({"checkpoint": ck.name, "val_recall": round(s["recall"], 3),
+                     "val_fa_per_frame": round(s["fa_per_frame"], 3)})
+    df = pd.DataFrame(rows)
+    df.to_csv(run_dir / "checkpoint_selection.csv", index=False)
+    ok = df[df["val_fa_per_frame"] <= MAX_FA_PER_FRAME]
+    if ok.empty:
+        print(f"warning: no checkpoint under {MAX_FA_PER_FRAME} false alarms/frame, taking the fewest")
+        best = df.sort_values("val_fa_per_frame").iloc[0]
+    else:
+        best = ok.sort_values(["val_recall", "val_fa_per_frame"], ascending=[False, True]).iloc[0]
+    shutil.copy(wdir / best["checkpoint"], wdir / "best_recall.pt")
+    for ck in wdir.glob("epoch*.pt"):  # free disk space, these are ~40 MB each
+        ck.unlink()
+    print(f"Selected {best['checkpoint']}: CVC val recall {best['val_recall']:.3f}, "
+          f"{best['val_fa_per_frame']:.2f} false alarms/frame -> {wdir / 'best_recall.pt'}")
 
 
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--exp", choices=["baseline", "strongaug", "finetune"], required=True)
-    ap.add_argument("--model", default="yolo11s.pt",
-                    help="yolo11n.pt is faster, yolo11s.pt is a bit more accurate")
+    ap.add_argument("--model", default="yolo11s.pt")
     ap.add_argument("--epochs", type=int, default=None)
+    ap.add_argument("--ft-seqs", type=int, default=5, choices=[1, 2, 3, 4, 5],
+                    help="how many CVC fine-tuning sequences to use (5 = all)")
     args = ap.parse_args()
 
     if args.exp == "baseline":
-        model = YOLO(args.model)
-        model.train(data="data/kvasir.yaml", name="baseline",
-                    epochs=args.epochs or 100, **COMMON)
+        YOLO(args.model).train(data="data/kvasir.yaml", name="baseline",
+                               epochs=args.epochs or 100, **COMMON)
+        name = "baseline"
 
     elif args.exp == "strongaug":
-        model = YOLO(args.model)
-        model.train(data="data/kvasir.yaml", name="strongaug",
-                    epochs=args.epochs or 100, **COMMON, **STRONG_AUG)
+        YOLO(args.model).train(data="data/kvasir.yaml", name="strongaug",
+                               epochs=args.epochs or 100, **COMMON, **STRONG_AUG)
+        name = "strongaug"
 
-    elif args.exp == "finetune":
+    else:
         base = Path("runs/baseline/weights/best.pt")
         if not base.exists():
             raise SystemExit("Run the baseline experiment first (python train.py --exp baseline)")
-        model = YOLO(str(base))
-        model.train(data="data/finetune.yaml", name="finetune",
-                    epochs=args.epochs or 30, lr0=0.002, **COMMON)
+        yaml, _ = finetune_data_yaml(args.ft_seqs)
+        name = "finetune" if args.ft_seqs == 5 else f"finetune_seq{args.ft_seqs}"
+        run_dir = Path("runs") / name
+        if run_dir.exists():
+            shutil.rmtree(run_dir)  # don't mix checkpoints from an older run
+        common = {**COMMON, "patience": 100}  # train all epochs; we select by recall afterwards
+        YOLO(str(base)).train(data=str(yaml), name=name, epochs=args.epochs or 30,
+                              lr0=0.002, save_period=1, **common)
+        select_by_recall(run_dir)
 
-    print(f"Finished. Best weights: runs/{args.exp}/weights/best.pt")
+    print(f"Finished: runs/{name}/weights/")
 
 
 if __name__ == "__main__":
