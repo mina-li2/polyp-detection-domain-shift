@@ -25,8 +25,8 @@ import pandas as pd
 
 from metrics import frame_stats, predict_folder, weights_for
 
-EXPERIMENTS = ["baseline", "strongaug", "finetune"]
-COLORS = {"baseline": "#3B6EA8", "strongaug": "#8A8A8A", "finetune": "#D9822B"}
+EXPERIMENTS = ["baseline", "strongaug", "multicentre", "finetune"]
+COLORS = {"baseline": "#3B6EA8", "strongaug": "#8A8A8A", "multicentre": "#2E9E6B", "finetune": "#D9822B"}
 IMG_DIR = Path("data/yolo/cvc/images/test")
 THRESHOLDS = np.round(np.arange(0.05, 0.91, 0.05), 2)
 OUT = Path("results")

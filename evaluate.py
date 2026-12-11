@@ -27,7 +27,7 @@ from ultralytics import YOLO
 
 from metrics import weights_for
 
-EXPERIMENTS = ["baseline", "strongaug", "finetune"]
+EXPERIMENTS = ["baseline", "strongaug", "multicentre", "finetune"]
 DATASETS = {
     "Kvasir (same hospital)": "data/kvasir.yaml",
     "CVC-ClinicDB (new hospital)": "data/cvc_test.yaml",  # test = sequences 9-29

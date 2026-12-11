@@ -25,6 +25,7 @@ Usage:
 
 import argparse
 import random
+import re
 import shutil
 from pathlib import Path
 
@@ -96,6 +97,15 @@ def pair_up(img_dir: Path, mask_dir: Path):
     imgs, masks = list_images(img_dir), list_images(mask_dir)
     common = sorted(set(imgs) & set(masks))
     if not common:
+        # Some datasets (e.g. ETIS-Larib) name masks differently, like "p12" for image "12":
+        # fall back to matching on the number in the filename.
+        def num(k):
+            m = re.search(r"\d+", k)
+            return m.group() if m else k
+        imgs = {num(k): v for k, v in imgs.items()}
+        masks = {num(k): v for k, v in masks.items()}
+        common = sorted(set(imgs) & set(masks))
+    if not common:
         raise RuntimeError(f"No matching image/mask filenames between {img_dir} and {mask_dir}")
     missing = len(imgs) - len(common)
     if missing:
@@ -146,6 +156,16 @@ def prepare_cvc(cvc_root: Path, out_root: Path):
               f"sequences {seqs[0]}-{seqs[-1]}")
 
 
+def prepare_etis(etis_root: Path, out_root: Path):
+    print("ETIS-Larib (hospital C, Paris, extra training data)")
+    pairs = pair_up(
+        find_dir(etis_root, ["original", "images"]),
+        find_dir(etis_root, ["ground truth", "groundtruth", "ground_truth", "masks"]),
+    )
+    boxes = sum(write_sample(i, m, out_root, "train", "etis") for i, m in pairs)
+    print(f"  train   : {len(pairs):4d} images, {boxes:4d} polyp boxes (all used for training)")
+
+
 def write_yamls(data_dir: Path):
     yolo = (data_dir / "yolo").resolve()
     names = "names:\n  0: polyp\n"
@@ -162,6 +182,8 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--kvasir", required=True, type=Path, help="unzipped Kvasir-SEG folder")
     ap.add_argument("--cvc", required=True, type=Path, help="unzipped CVC-ClinicDB folder")
+    ap.add_argument("--etis", type=Path, default=None,
+                    help="optional: unzipped ETIS-Larib folder (extra training hospital)")
     ap.add_argument("--out", default=Path("data"), type=Path)
     ap.add_argument("--seed", default=42, type=int)
     args = ap.parse_args()
@@ -172,6 +194,8 @@ def main():
 
     prepare_kvasir(args.kvasir, yolo_root / "kvasir", args.seed)
     prepare_cvc(args.cvc, yolo_root / "cvc")
+    if args.etis:
+        prepare_etis(args.etis, yolo_root / "etis")
     write_yamls(args.out)
     print("Done. Next: python train.py --exp baseline")
 
