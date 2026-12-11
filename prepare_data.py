@@ -156,12 +156,26 @@ def prepare_cvc(cvc_root: Path, out_root: Path):
               f"sequences {seqs[0]}-{seqs[-1]}")
 
 
+def image_dir_with_most_files(root: Path, exclude: Path):
+    """Folder (anywhere under root) holding the most image files, other than `exclude`."""
+    best, best_n = None, 0
+    for d in [root, *root.rglob("*")]:
+        if d.is_dir() and d.resolve() != exclude.resolve():
+            n = len(list_images(d))
+            if n > best_n:
+                best, best_n = d, n
+    if best is None:
+        raise FileNotFoundError(f"No image folder found inside {root}")
+    return best
+
+
 def prepare_etis(etis_root: Path, out_root: Path):
     print("ETIS-Larib (hospital C, Paris, extra training data)")
-    pairs = pair_up(
-        find_dir(etis_root, ["original", "images"]),
-        find_dir(etis_root, ["ground truth", "groundtruth", "ground_truth", "masks"]),
-    )
+    mask_dir = find_dir(etis_root, ["ground truth", "groundtruth", "ground_truth", "masks"])
+    # The official release keeps images in a folder named after the dataset itself,
+    # so pick the folder with the most images that isn't the mask folder.
+    img_dir = image_dir_with_most_files(etis_root, mask_dir)
+    pairs = pair_up(img_dir, mask_dir)
     boxes = sum(write_sample(i, m, out_root, "train", "etis") for i, m in pairs)
     print(f"  train   : {len(pairs):4d} images, {boxes:4d} polyp boxes (all used for training)")
 
