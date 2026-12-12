@@ -25,7 +25,7 @@ from metrics import CHOSEN_THRESHOLD, frame_stats, predict_folder
 from per_polyp import evaluate as per_polyp_eval
 
 SEEDS = {42: "", 1: "_s1", 2: "_s2"}
-MODELS = ["baseline", "multicentre"]
+MODELS = ["baseline", "multicentre", "multicentre3"]
 TEST = Path("data/yolo/cvc/images/test")
 OUT = Path("results")
 
@@ -71,16 +71,16 @@ def main():
             row[c] = f"{g[c].mean():.3f} ± {g[c].std(ddof=0):.3f}"
         summary.append(row)
 
-    # Head-to-head per seed: higher is better except false alarms
-    wins = {"model": "multicentre wins (same seed)", "runs": ""}
+    # Head-to-head per seed against the baseline: higher is better except false alarms
     piv = df.pivot(index="seed", columns="model")
-    for c in metrics:
-        if ("baseline" not in df.model.values) or ("multicentre" not in df.model.values):
-            break
-        b, m = piv[c]["baseline"], piv[c]["multicentre"]
-        better = (m < b) if "false alarms" in c else (m > b)
-        wins[c] = f"{int(better.sum())} of {int(better.notna().sum())}"
-    summary.append(wins)
+    if "baseline" in df.model.values:
+        for other in [m for m in MODELS if m != "baseline" and m in df.model.values]:
+            wins = {"model": f"{other} beats baseline (same seed)", "runs": ""}
+            for c in metrics:
+                b, m = piv[c]["baseline"], piv[c][other]
+                better = (m < b) if "false alarms" in c else (m > b)
+                wins[c] = f"{int(better.sum())} of {int((b.notna() & m.notna()).sum())}"
+            summary.append(wins)
     sm = pd.DataFrame(summary)
     sm.to_csv(OUT / "seeds_summary.csv", index=False)
     print("\nMean ± standard deviation over seeds:\n")

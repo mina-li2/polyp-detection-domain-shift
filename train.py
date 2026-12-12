@@ -5,6 +5,7 @@ train.py
   strongaug : Kvasir only, with heavy colour/brightness/rotation augmentation.
   multicentre: Train from scratch (COCO weights) on Kvasir (Norway) + ETIS-Larib (Paris),
               validated on Kvasir like the baseline. No Barcelona data is used.
+  multicentre3: Same, plus BKAI-IGH NeoPolyp (Hanoi): three training hospitals.
   finetune  : Continue training the baseline on Kvasir + CVC fine-tuning sequences
               (hospital B). The checkpoint is chosen by RECALL on separate CVC
               validation sequences, because missing a polyp is the costly error.
@@ -13,6 +14,7 @@ Usage:
     python train.py --exp baseline --epochs 50
     python train.py --exp strongaug --epochs 50
     python train.py --exp multicentre --epochs 50   # needs prepare_data.py --etis
+    python train.py --exp multicentre3 --epochs 50  # needs --etis and --bkai
     python train.py --exp finetune                  # uses all 5 fine-tuning sequences
     python train.py --exp finetune --ft-seqs 1      # data-efficiency runs: 1, 2, 3 sequences
 
@@ -92,7 +94,7 @@ def select_by_recall(run_dir: Path):
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("--exp", choices=["baseline", "strongaug", "multicentre", "finetune"], required=True)
+    ap.add_argument("--exp", choices=["baseline", "strongaug", "multicentre", "multicentre3", "finetune"], required=True)
     ap.add_argument("--model", default="yolo11s.pt")
     ap.add_argument("--epochs", type=int, default=None)
     ap.add_argument("--seed", type=int, default=42,
@@ -113,20 +115,27 @@ def main():
                                epochs=args.epochs or 100, **COMMON, **STRONG_AUG)
         name = "strongaug" + suffix
 
-    elif args.exp == "multicentre":
-        etis = YOLO_DIR / "etis/images/train"
-        if not etis.exists():
-            raise SystemExit("No ETIS data. Run prepare_data.py with --etis first.")
-        kvasir = sorted((YOLO_DIR / "kvasir/images/train").iterdir())
-        extra = sorted(etis.iterdir())
-        lst = Path("data/multicentre_train.txt").resolve()
-        lst.write_text("\n".join(str(p) for p in kvasir + extra) + "\n")
-        yaml = Path("data/multicentre.yaml")
+    elif args.exp in ("multicentre", "multicentre3"):
+        # multicentre  = Kvasir (Norway) + ETIS (Paris)
+        # multicentre3 = Kvasir (Norway) + ETIS (Paris) + BKAI (Hanoi)
+        extras = ["etis"] if args.exp == "multicentre" else ["etis", "bkai"]
+        files = sorted((YOLO_DIR / "kvasir/images/train").iterdir())
+        counts = [f"{len(files)} Kvasir"]
+        for e in extras:
+            d = YOLO_DIR / e / "images/train"
+            if not d.exists():
+                raise SystemExit(f"No {e.upper()} data. Run prepare_data.py with --{e} first.")
+            imgs = sorted(d.iterdir())
+            files += imgs
+            counts.append(f"{len(imgs)} {e.upper()}")
+        lst = Path(f"data/{args.exp}_train.txt").resolve()
+        lst.write_text("\n".join(str(p) for p in files) + "\n")
+        yaml = Path(f"data/{args.exp}.yaml")
         yaml.write_text(f"train: {lst}\nval: {YOLO_DIR / 'kvasir/images/val'}\nnames:\n  0: polyp\n")
-        print(f"Training on {len(kvasir)} Kvasir + {len(extra)} ETIS images")
-        YOLO(args.model).train(data=str(yaml), name="multicentre" + suffix,
+        print("Training on " + " + ".join(counts) + " images")
+        YOLO(args.model).train(data=str(yaml), name=args.exp + suffix,
                                epochs=args.epochs or 100, **COMMON)
-        name = "multicentre" + suffix
+        name = args.exp + suffix
 
     else:
         base = Path("runs/baseline/weights/best.pt")

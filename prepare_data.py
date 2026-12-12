@@ -56,9 +56,12 @@ def list_images(folder: Path):
 
 def mask_to_yolo_boxes(mask_path: Path):
     """Read a mask, split it into separate blobs, return YOLO boxes (cx, cy, w, h normalised)."""
-    mask = cv2.imread(str(mask_path), cv2.IMREAD_GRAYSCALE)
+    mask = cv2.imread(str(mask_path), cv2.IMREAD_COLOR)
     if mask is None:
         raise ValueError(f"Could not read mask {mask_path}")
+    # Take the brightest channel so coloured masks (BKAI: red/green polyps on black)
+    # work the same as black-and-white ones.
+    mask = mask.max(axis=2)
     h, w = mask.shape
     # JPG masks (Kvasir) have fuzzy edges, so threshold to pure black/white
     _, binary = cv2.threshold(mask, 127, 255, cv2.THRESH_BINARY)
@@ -180,6 +183,26 @@ def prepare_etis(etis_root: Path, out_root: Path):
     print(f"  train   : {len(pairs):4d} images, {boxes:4d} polyp boxes (all used for training)")
 
 
+def best_named_dir(root: Path, names):
+    """Among folders named one of `names`, the one holding the most images."""
+    names = [n.lower() for n in names]
+    cands = [d for d in [root, *root.rglob("*")] if d.is_dir() and d.name.lower() in names]
+    cands = [(len(list_images(d)), d) for d in cands]
+    cands = [c for c in cands if c[0] > 0]
+    if not cands:
+        raise FileNotFoundError(f"No folder named {names} with images inside {root}")
+    return max(cands, key=lambda c: c[0])[1]
+
+
+def prepare_bkai(bkai_root: Path, out_root: Path):
+    print("BKAI-IGH NeoPolyp (hospital D, Hanoi, extra training data)")
+    mask_dir = best_named_dir(bkai_root, ["train_gt"])
+    img_dir = best_named_dir(bkai_root, ["train"])
+    pairs = pair_up(img_dir, mask_dir)
+    boxes = sum(write_sample(i, m, out_root, "train", "bkai") for i, m in pairs)
+    print(f"  train   : {len(pairs):4d} images, {boxes:4d} polyp boxes (all used for training)")
+
+
 def write_yamls(data_dir: Path):
     yolo = (data_dir / "yolo").resolve()
     names = "names:\n  0: polyp\n"
@@ -198,6 +221,8 @@ def main():
     ap.add_argument("--cvc", required=True, type=Path, help="unzipped CVC-ClinicDB folder")
     ap.add_argument("--etis", type=Path, default=None,
                     help="optional: unzipped ETIS-Larib folder (extra training hospital)")
+    ap.add_argument("--bkai", type=Path, default=None,
+                    help="optional: unzipped BKAI-IGH NeoPolyp folder (extra training hospital)")
     ap.add_argument("--out", default=Path("data"), type=Path)
     ap.add_argument("--seed", default=42, type=int)
     args = ap.parse_args()
@@ -210,6 +235,8 @@ def main():
     prepare_cvc(args.cvc, yolo_root / "cvc")
     if args.etis:
         prepare_etis(args.etis, yolo_root / "etis")
+    if args.bkai:
+        prepare_bkai(args.bkai, yolo_root / "bkai")
     write_yamls(args.out)
     print("Done. Next: python train.py --exp baseline")
 
