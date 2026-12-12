@@ -95,19 +95,23 @@ def main():
     ap.add_argument("--exp", choices=["baseline", "strongaug", "multicentre", "finetune"], required=True)
     ap.add_argument("--model", default="yolo11s.pt")
     ap.add_argument("--epochs", type=int, default=None)
+    ap.add_argument("--seed", type=int, default=42,
+                    help="random seed; runs with a seed other than 42 are saved as <exp>_s<seed>")
     ap.add_argument("--ft-seqs", type=int, default=5, choices=[1, 2, 3, 4, 5],
                     help="how many CVC fine-tuning sequences to use (5 = all)")
     args = ap.parse_args()
+    COMMON["seed"] = args.seed
+    suffix = "" if args.seed == 42 else f"_s{args.seed}"
 
     if args.exp == "baseline":
-        YOLO(args.model).train(data="data/kvasir.yaml", name="baseline",
+        YOLO(args.model).train(data="data/kvasir.yaml", name="baseline" + suffix,
                                epochs=args.epochs or 100, **COMMON)
-        name = "baseline"
+        name = "baseline" + suffix
 
     elif args.exp == "strongaug":
-        YOLO(args.model).train(data="data/kvasir.yaml", name="strongaug",
+        YOLO(args.model).train(data="data/kvasir.yaml", name="strongaug" + suffix,
                                epochs=args.epochs or 100, **COMMON, **STRONG_AUG)
-        name = "strongaug"
+        name = "strongaug" + suffix
 
     elif args.exp == "multicentre":
         etis = YOLO_DIR / "etis/images/train"
@@ -120,9 +124,9 @@ def main():
         yaml = Path("data/multicentre.yaml")
         yaml.write_text(f"train: {lst}\nval: {YOLO_DIR / 'kvasir/images/val'}\nnames:\n  0: polyp\n")
         print(f"Training on {len(kvasir)} Kvasir + {len(extra)} ETIS images")
-        YOLO(args.model).train(data=str(yaml), name="multicentre",
+        YOLO(args.model).train(data=str(yaml), name="multicentre" + suffix,
                                epochs=args.epochs or 100, **COMMON)
-        name = "multicentre"
+        name = "multicentre" + suffix
 
     else:
         base = Path("runs/baseline/weights/best.pt")
