@@ -25,7 +25,7 @@ from metrics import CHOSEN_THRESHOLD, frame_stats, predict_folder
 from per_polyp import evaluate as per_polyp_eval
 
 SEEDS = {42: "", 1: "_s1", 2: "_s2"}
-MODELS = ["baseline", "multicentre", "multicentre3"]
+MODELS = ["baseline", "multicentre", "multicentre3", "multicentre4"]
 TEST = Path("data/yolo/cvc/images/test")
 OUT = Path("results")
 

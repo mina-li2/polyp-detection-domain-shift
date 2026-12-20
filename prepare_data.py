@@ -51,7 +51,9 @@ def find_dir(root: Path, candidates):
 
 
 def list_images(folder: Path):
-    return {p.stem: p for p in folder.iterdir() if p.suffix.lower() in IMG_EXTS}
+    # skip macOS "._" metadata files that some zips carry
+    return {p.stem: p for p in folder.iterdir()
+            if p.suffix.lower() in IMG_EXTS and not p.name.startswith("._")}
 
 
 def mask_to_yolo_boxes(mask_path: Path):
@@ -99,6 +101,12 @@ def write_sample(img_path: Path, mask_path: Path, out_root: Path, split: str, pr
 def pair_up(img_dir: Path, mask_dir: Path):
     imgs, masks = list_images(img_dir), list_images(mask_dir)
     common = sorted(set(imgs) & set(masks))
+    if not common:
+        # PolypGen names masks "<image>_mask": strip that and try again.
+        stripped = {re.sub(r"[_-]?mask$", "", k, flags=re.I): v for k, v in masks.items()}
+        if set(imgs) & set(stripped):
+            masks = stripped
+            common = sorted(set(imgs) & set(masks))
     if not common:
         # Some datasets (e.g. ETIS-Larib) name masks differently, like "p12" for image "12":
         # fall back to matching on the number in the filename.
@@ -203,6 +211,85 @@ def prepare_bkai(bkai_root: Path, out_root: Path):
     print(f"  train   : {len(pairs):4d} images, {boxes:4d} polyp boxes (all used for training)")
 
 
+# ---------------------------------------------------------------- PolypGen + duplicate check
+def dhash(img_path: Path, size: int = 8) -> int:
+    """64-bit difference hash: near-identical images get near-identical hashes."""
+    g = cv2.imread(str(img_path), cv2.IMREAD_GRAYSCALE)
+    g = cv2.resize(g, (size + 1, size), interpolation=cv2.INTER_AREA)
+    bits = (g[:, 1:] > g[:, :-1]).flatten()
+    return int("".join("1" if b else "0" for b in bits), 2)
+
+
+def hashes_of(folders):
+    out = []
+    for d in folders:
+        if d.exists():
+            out += [(dhash(p), p.name) for p in sorted(d.iterdir()) if p.suffix.lower() in IMG_EXTS]
+    return out
+
+
+def nearest(h, pool):
+    """Smallest Hamming distance from hash h to any hash in pool, and that image's name."""
+    best = (65, None)
+    for ph, name in pool:
+        d = bin(h ^ ph).count("1")
+        if d < best[0]:
+            best = (d, name)
+    return best
+
+
+DUP_DIST = 4  # hashes this close (of 64 bits) count as the same picture
+
+
+def prepare_polypgen(pg_root: Path, out_root: Path, yolo_root: Path, data_dir: Path):
+    """PolypGen single frames from 6 centres (data_C1 ... data_C6). Video-sequence frames are
+    not used. Any frame that duplicates a CVC image (any split) or a Kvasir val/test image is
+    dropped, so nothing used for testing or model selection leaks into training."""
+    print("PolypGen (6 centres, extra training data; single frames only)")
+    protect = hashes_of([yolo_root / "cvc/images" / s for s in ("finetune", "val", "test")] +
+                        [yolo_root / "kvasir/images" / s for s in ("val", "test")])
+    train_pool = hashes_of([yolo_root / "kvasir/images/train", yolo_root / "etis/images/train",
+                            yolo_root / "bkai/images/train"])
+    centres = sorted(d for d in pg_root.rglob("data_C*")
+                     if d.is_dir() and "__MACOSX" not in d.parts and re.fullmatch(r"data_C\d", d.name))
+    if not centres:
+        raise FileNotFoundError(f"No data_C1 ... data_C6 folders inside {pg_root}")
+    log, total_imgs, total_boxes, dropped, empty = [], 0, 0, 0, 0
+    for c in centres:
+        tag = c.name.split("_")[1]  # C1 ... C6
+        img_dir = best_named_dir(c, [f"images_{tag}"])
+        mask_dir = best_named_dir(c, [f"masks_{tag}"])
+        kept = 0
+        for img, mask in pair_up(img_dir, mask_dir):
+            h = dhash(img)
+            d_prot, n_prot = nearest(h, protect)
+            d_train, n_train = nearest(h, train_pool)
+            row = {"image": f"{tag}/{img.name}", "nearest_protected": n_prot, "dist_protected": d_prot,
+                   "nearest_train": n_train, "dist_train": d_train}
+            if d_prot <= DUP_DIST:
+                row["action"] = "dropped (matches test/val image)"
+                dropped += 1
+            else:
+                n = write_sample(img, mask, out_root, "train", f"pg{tag}")
+                row["action"] = "kept" + (" (duplicate of a training image)" if d_train <= DUP_DIST else "")
+                kept += 1
+                total_boxes += n
+                empty += (n == 0)
+            log.append(row)
+        total_imgs += kept
+        print(f"  {tag}: {kept:4d} images kept")
+    import csv
+    with open(data_dir / "polypgen_duplicates.csv", "w", newline="") as f:
+        w = csv.DictWriter(f, fieldnames=list(log[0].keys()))
+        w.writeheader(); w.writerows(log)
+    dup_train = sum("duplicate of a training" in r["action"] for r in log)
+    print(f"  train   : {total_imgs:4d} images, {total_boxes:4d} polyp boxes "
+          f"({empty} images with no polyp, kept as background)")
+    print(f"  duplicate check: {dropped} dropped as copies of CVC / Kvasir val-test images; "
+          f"{dup_train} look like copies of other training images (kept)")
+    print(f"  details: {data_dir / 'polypgen_duplicates.csv'}")
+
+
 def write_yamls(data_dir: Path):
     yolo = (data_dir / "yolo").resolve()
     names = "names:\n  0: polyp\n"
@@ -223,6 +310,8 @@ def main():
                     help="optional: unzipped ETIS-Larib folder (extra training hospital)")
     ap.add_argument("--bkai", type=Path, default=None,
                     help="optional: unzipped BKAI-IGH NeoPolyp folder (extra training hospital)")
+    ap.add_argument("--polypgen", type=Path, default=None,
+                    help="optional: unzipped PolypGen folder (6 more centres, single frames)")
     ap.add_argument("--out", default=Path("data"), type=Path)
     ap.add_argument("--seed", default=42, type=int)
     args = ap.parse_args()
@@ -237,6 +326,8 @@ def main():
         prepare_etis(args.etis, yolo_root / "etis")
     if args.bkai:
         prepare_bkai(args.bkai, yolo_root / "bkai")
+    if args.polypgen:
+        prepare_polypgen(args.polypgen, yolo_root / "polypgen", yolo_root, args.out)
     write_yamls(args.out)
     print("Done. Next: python train.py --exp baseline")
 

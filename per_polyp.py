@@ -33,7 +33,7 @@ from metrics import (CHOSEN_THRESHOLD, frame_number, frame_stats, match, predict
 
 IMG_DIR = Path("data/yolo/cvc/images/test")
 OUT = Path("results")
-MAIN = ["baseline", "strongaug", "multicentre", "multicentre3", "finetune"]
+MAIN = ["baseline", "strongaug", "multicentre", "multicentre3", "multicentre4", "finetune"]
 DATA_EFF = {0: "baseline", 1: "finetune_seq1", 2: "finetune_seq2", 3: "finetune_seq3", 5: "finetune"}
 
 

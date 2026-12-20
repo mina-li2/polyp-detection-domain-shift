@@ -6,6 +6,7 @@ train.py
   multicentre: Train from scratch (COCO weights) on Kvasir (Norway) + ETIS-Larib (Paris),
               validated on Kvasir like the baseline. No Barcelona data is used.
   multicentre3: Same, plus BKAI-IGH NeoPolyp (Hanoi): three training hospitals.
+  multicentre4: Same, plus PolypGen single frames (6 more centres).
   finetune  : Continue training the baseline on Kvasir + CVC fine-tuning sequences
               (hospital B). The checkpoint is chosen by RECALL on separate CVC
               validation sequences, because missing a polyp is the costly error.
@@ -15,6 +16,7 @@ Usage:
     python train.py --exp strongaug --epochs 50
     python train.py --exp multicentre --epochs 50   # needs prepare_data.py --etis
     python train.py --exp multicentre3 --epochs 50  # needs --etis and --bkai
+    python train.py --exp multicentre4 --epochs 50  # needs --etis, --bkai and --polypgen
     python train.py --exp finetune                  # uses all 5 fine-tuning sequences
     python train.py --exp finetune --ft-seqs 1      # data-efficiency runs: 1, 2, 3 sequences
 
@@ -94,7 +96,7 @@ def select_by_recall(run_dir: Path):
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("--exp", choices=["baseline", "strongaug", "multicentre", "multicentre3", "finetune"], required=True)
+    ap.add_argument("--exp", choices=["baseline", "strongaug", "multicentre", "multicentre3", "multicentre4", "finetune"], required=True)
     ap.add_argument("--model", default="yolo11s.pt")
     ap.add_argument("--epochs", type=int, default=None)
     ap.add_argument("--seed", type=int, default=42,
@@ -115,10 +117,12 @@ def main():
                                epochs=args.epochs or 100, **COMMON, **STRONG_AUG)
         name = "strongaug" + suffix
 
-    elif args.exp in ("multicentre", "multicentre3"):
+    elif args.exp in ("multicentre", "multicentre3", "multicentre4"):
         # multicentre  = Kvasir (Norway) + ETIS (Paris)
         # multicentre3 = Kvasir (Norway) + ETIS (Paris) + BKAI (Hanoi)
-        extras = ["etis"] if args.exp == "multicentre" else ["etis", "bkai"]
+        # multicentre4 = those three + PolypGen (6 centres)
+        extras = {"multicentre": ["etis"], "multicentre3": ["etis", "bkai"],
+                  "multicentre4": ["etis", "bkai", "polypgen"]}[args.exp]
         files = sorted((YOLO_DIR / "kvasir/images/train").iterdir())
         counts = [f"{len(files)} Kvasir"]
         for e in extras:

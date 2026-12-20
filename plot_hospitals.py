@@ -7,6 +7,7 @@ Barcelona) changes as more hospitals are added to training.
   1 hospital  = baseline      (Norway)
   2 hospitals = multicentre   (Norway + Paris)
   3 hospitals = multicentre3  (Norway + Paris + Hanoi)
+  4 datasets  = multicentre4  (+ PolypGen, itself 6 centres)
 
 Reads results/seeds.csv (from seeds_compare.py): mean and standard deviation over
 the 3 seeds, one panel per metric.
@@ -25,7 +26,8 @@ import pandas as pd
 OUT = Path("results")
 STEPS = [("baseline", 1, "Norway"),
          ("multicentre", 2, "+ Paris"),
-         ("multicentre3", 3, "+ Hanoi")]
+         ("multicentre3", 3, "+ Hanoi"),
+         ("multicentre4", 4, "+ PolypGen\n(6 centres)")]
 PANELS = [("mAP50", "mAP50"),
           ("recall @0.10", "Recall at screening threshold 0.10"),
           ("polyps caught >=50% frames", "Polyps caught in ≥50% of frames (of 21)")]
@@ -64,9 +66,9 @@ def main():
         ax.set_ylim(lo - pad, top)
         ax.set_title(title, fontsize=10)
         ax.spines[["top", "right"]].set_visible(False)
-    axes[0].set_xlabel("Training hospitals", fontsize=9)
+    axes[0].set_xlabel("Training datasets", fontsize=9)
     n_runs = int(s["runs"].min())
-    fig.suptitle(f"Adding training hospitals: results at an unseen hospital "
+    fig.suptitle(f"Adding training data from more hospitals: results at an unseen hospital "
                  f"(mean ± SD over {n_runs} seeds)", fontsize=11)
     fig.tight_layout()
     fig.savefig(OUT / "hospitals_curve.png", dpi=200)
