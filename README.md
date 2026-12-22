@@ -135,6 +135,7 @@ python seeds_compare.py && python plot_hospitals.py
 python evaluate.py && python threshold_sweep.py && python per_polyp.py
 python solutions.py --min-support 1
 python check_duplicates.py
+python make_figures.py                                # redraws the charts from the CSVs
 ```
 
 ## Files
@@ -152,6 +153,7 @@ python check_duplicates.py
 | `per_polyp.py` | Per-polyp recall and the data-efficiency chart |
 | `solutions.py` | Colour normalisation and temporal filtering |
 | `check_duplicates.py` | Stricter centre-crop duplicate check for PolypGen |
+| `make_figures.py` | Redraws the charts from the result CSVs (no GPU needed) |
 | `metrics.py` | Shared matching and recall code |
 | `demo.py` | Annotated video with FPS counter |
 
