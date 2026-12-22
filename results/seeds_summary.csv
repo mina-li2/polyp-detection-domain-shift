@@ -1,0 +1,8 @@
+model,runs,mAP50,mAP50-95,recall @0.10,false alarms/frame @0.10,recall @0.25,false alarms/frame @0.25,polyps caught >=50% frames
+baseline,3,0.862 ± 0.026,0.571 ± 0.016,0.842 ± 0.040,0.258 ± 0.041,0.782 ± 0.062,0.139 ± 0.035,17.667 ± 1.247
+multicentre,3,0.909 ± 0.007,0.612 ± 0.006,0.898 ± 0.004,0.274 ± 0.024,0.867 ± 0.009,0.149 ± 0.004,20.000 ± 0.000
+multicentre3,3,0.909 ± 0.003,0.623 ± 0.001,0.907 ± 0.010,0.238 ± 0.037,0.884 ± 0.006,0.142 ± 0.017,20.333 ± 0.471
+multicentre4,3,0.927 ± 0.002,0.681 ± 0.010,0.928 ± 0.004,0.207 ± 0.015,0.907 ± 0.006,0.123 ± 0.016,20.333 ± 0.471
+multicentre beats baseline (same seed),,3 of 3,3 of 3,2 of 3,1 of 3,3 of 3,1 of 3,3 of 3
+multicentre3 beats baseline (same seed),,3 of 3,3 of 3,3 of 3,3 of 3,3 of 3,2 of 3,3 of 3
+multicentre4 beats baseline (same seed),,3 of 3,3 of 3,3 of 3,2 of 3,3 of 3,2 of 3,3 of 3

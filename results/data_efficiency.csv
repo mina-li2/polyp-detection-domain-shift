@@ -1,0 +1,6 @@
+cvc sequences,cvc frames,experiment,frame recall,false alarms per frame,polyps (sequences),polyps found in >=1 frame,per-polyp recall,polyps found in >=50% of frames,per-polyp recall (>=50% frames)
+0,0,baseline,0.893,0.297,21,21,1.0,19,0.905
+1,25,finetune_seq1,0.849,0.876,21,20,0.952,19,0.905
+2,50,finetune_seq2,0.849,0.46,21,20,0.952,18,0.857
+3,67,finetune_seq3,0.884,0.336,21,20,0.952,20,0.952
+5,103,finetune,0.845,0.303,21,19,0.905,19,0.905

@@ -1,7 +1,13 @@
 experiment,dataset,precision,recall (sensitivity),mAP50,mAP50-95
-baseline,Kvasir (same hospital),0.89,0.912,0.949,0.771
-baseline,CVC-ClinicDB (new hospital),0.86,0.852,0.903,0.611
-strongaug,Kvasir (same hospital),0.868,0.873,0.927,0.709
-strongaug,CVC-ClinicDB (new hospital),0.856,0.827,0.885,0.441
-finetune,Kvasir (same hospital),0.869,0.922,0.922,0.756
-finetune,CVC-ClinicDB (new hospital),0.908,0.81,0.907,0.635
+baseline,Kvasir (same hospital),0.89,0.912,0.947,0.768
+baseline,CVC-ClinicDB (new hospital),0.856,0.838,0.888,0.585
+strongaug,Kvasir (same hospital),0.868,0.873,0.925,0.707
+strongaug,CVC-ClinicDB (new hospital),0.85,0.818,0.869,0.429
+multicentre,Kvasir (same hospital),0.939,0.912,0.955,0.804
+multicentre,CVC-ClinicDB (new hospital),0.885,0.845,0.909,0.604
+multicentre3,Kvasir (same hospital),0.902,0.892,0.927,0.763
+multicentre3,CVC-ClinicDB (new hospital),0.887,0.858,0.905,0.623
+multicentre4,Kvasir (same hospital),0.905,0.939,0.942,0.759
+multicentre4,CVC-ClinicDB (new hospital),0.915,0.875,0.928,0.692
+finetune,Kvasir (same hospital),0.917,0.882,0.928,0.732
+finetune,CVC-ClinicDB (new hospital),0.846,0.756,0.852,0.549
